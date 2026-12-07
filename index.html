@@ -6,7 +6,7 @@ Versi Frontend : v1.6.01 (PATCH-35 Overdue Footer, Export Placement & Overdue Da
  * PATCH-32: Task Activity Log dapat diaktif/nonaktifkan melalui TASK_ACTIVITY_LOG_ENABLED; default OFF.
  * PATCH-33: Pencarian teks Daftar Pekerjaan dibatasi ke Task, Catatan, EmployeeName, dan EmployeeNotes.
  * PATCH-34: Ringkasan jumlah Task Overdue dan ekspor hasil filter Daftar Pekerjaan ke XLSX.
- * PATCH-35: Pindahkan jumlah Overdue ke footer, letakkan Export di samping Tambah Task, dan tampilkan usia keterlambatan.
+ * PATCH-37: Sembunyikan menu Action jika seluruh aksi Task tidak diizinkan; filter aksi tersembunyi saat membangun dropdown.
 Tanggal Update : 06 Desember 2026
 Kompatibel dengan Backend Google Apps Script v1.6.01
 -->
@@ -5571,12 +5571,37 @@ Kompatibel dengan Backend Google Apps Script v1.6.01
             return currentUser[field] !== false;
         }
 
+        function getAvailableTaskRowActions(source) {
+            if (!source) return [];
+            const isStaff = isSameText(currentUser?.Role || '', 'Staff');
+            return [...source.querySelectorAll('button:not(:disabled)')].filter(action => {
+                if (action.classList.contains('hidden')) return false;
+                if (!TASK_ACTIVITY_LOG_ENABLED && action.hasAttribute('data-task-log-id')) return false;
+                if (isStaff && action.hasAttribute('data-task-log-id')) return false;
+                if (isStaff && action.hasAttribute('data-edit-task-id') && !hasStaffTaskPermission('edit')) return false;
+                if (isStaff && action.hasAttribute('data-delete-task-id') && !hasStaffTaskPermission('delete')) return false;
+                return true;
+            });
+        }
+
         function updateStaffTaskPermissionUI() {
             const isStaff = currentUser && isSameText(currentUser.Role, 'Staff');
             const addBtn = document.getElementById('btn-add-task');
             if (addBtn) addBtn.classList.toggle('hidden', Boolean(isStaff && !hasStaffTaskPermission('add')));
             document.querySelectorAll('[data-edit-task-id]').forEach(el => el.classList.toggle('hidden', Boolean(isStaff && !hasStaffTaskPermission('edit'))));
             document.querySelectorAll('[data-delete-task-id]').forEach(el => el.classList.toggle('hidden', Boolean(isStaff && !hasStaffTaskPermission('delete'))));
+
+            // Tombol ⋮ juga disembunyikan jika tidak ada satu pun aksi yang dapat dijalankan.
+            document.querySelectorAll('[data-row-action-trigger]').forEach(trigger => {
+                const source = trigger.parentElement?.querySelector('[data-row-action-source]');
+                const hasActions = getAvailableTaskRowActions(source).length > 0;
+                trigger.classList.toggle('hidden', !hasActions);
+                if (!hasActions) trigger.setAttribute('aria-expanded', 'false');
+            });
+            if (document.getElementById('tf-row-action-menu')) {
+                const activeTrigger = document.querySelector('[data-row-action-trigger][aria-expanded="true"]');
+                if (!activeTrigger || activeTrigger.classList.contains('hidden')) closeRowActionMenu();
+            }
         }
 
         function openTaskModal(taskId = '') {
@@ -6679,9 +6704,12 @@ Kompatibel dengan Backend Google Apps Script v1.6.01
             if (!source) return;
             closeRowActionMenu();
 
-            const isStaff = isSameText(currentUser?.Role || '', 'Staff');
-            const actions = [...source.querySelectorAll('button:not(:disabled)')].filter(action => (TASK_ACTIVITY_LOG_ENABLED || !action.hasAttribute('data-task-log-id')) && !(isStaff && action.hasAttribute('data-task-log-id')));
-            if (!actions.length) return;
+            const actions = getAvailableTaskRowActions(source);
+            if (!actions.length) {
+                trigger.classList.add('hidden');
+                trigger.setAttribute('aria-expanded', 'false');
+                return;
+            }
 
             const menu = document.createElement('div');
             menu.id = 'tf-row-action-menu';
